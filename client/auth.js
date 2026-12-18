@@ -1,6 +1,6 @@
 import { api } from './api.js';
 
-const ROLE_LABEL = { admin: 'Administrador', staff: 'Atendente' };
+const ROLE_LABEL = { admin: 'Administrador', gestor: 'Gestor', staff: 'Atendente' };
 
 function el(html) {
   const wrap = document.createElement('div');

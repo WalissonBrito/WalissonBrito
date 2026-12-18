@@ -44,17 +44,24 @@ docker compose exec -T api npm test
 
 ## Papéis
 
-| Ação | Administrador | Atendente |
-| --- | --- | --- |
-| Registrar vendas | sim | sim |
-| Ver produtos, pedidos, relatórios | sim | sim |
-| Cadastrar produtos, receitas, ingredientes | sim | não |
-| Configurar taxas das plataformas | sim | não |
-| Excluir registros | sim | não |
-| Gerenciar usuários e ver histórico | sim | não |
+| Ação | Administrador | Gestor | Atendente |
+| --- | --- | --- | --- |
+| Registrar vendas e compras | sim | sim | sim |
+| Ver produtos, pedidos, relatórios | sim | sim | sim |
+| Cadastrar e editar produtos, ingredientes e receitas | sim | sim | não |
+| Alterar custos, preços e taxas das plataformas | sim | sim | não |
+| Configurações financeiras e administrativas | sim | sim | não |
+| Gerenciar estoque e produção | sim | sim | não |
+| Consultar e administrar recebimentos e despesas | sim | sim | sim (consulta) |
+| Excluir registros | sim | sim | não |
+| Gerenciar usuários e permissões, ver histórico | sim | sim | não |
 
-O atendente não consegue gravar cadastros nem configurações mesmo chamando a API
-diretamente (o servidor responde 403).
+Administrador e gestor têm o mesmo acesso administrativo completo: o servidor
+aceita as escritas dos dois perfis. O atendente não consegue gravar cadastros nem
+configurações mesmo chamando a API diretamente (o servidor responde 403).
+
+Cada usuário tem e-mail e senha próprios, e toda alteração é registrada em
+`audit_log` com o nome e o id de quem a fez (**Histórico**).
 
 ## Dados e segurança
 

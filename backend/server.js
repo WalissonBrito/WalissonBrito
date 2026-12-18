@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { q, tx, initSchema, waitForDatabase, STORE_ID } from './db.js';
 import {
   hashPassword, verifyPassword, createSession, sessionCookie, clearCookie,
-  currentUser, requireAuth, requireAdmin, countUsers, createUser, newId,
+  currentUser, requireAuth, requireManager, isManager, countUsers, createUser, newId,
 } from './auth.js';
 import { createEngine } from '../shared/finance.js';
 
@@ -297,10 +297,12 @@ const deleteTables = {
   stockMovements: 'stock_movements',
 };
 
+// Administrador e gestor têm acesso administrativo completo; o atendente
+// registra vendas e consulta os cadastros.
+const MANAGER_WRITE = ['admin', 'gestor'];
 const WRITE_PERMISSIONS = {
-  orders: ['admin', 'staff'],
+  orders: [...MANAGER_WRITE, 'staff'],
 };
-const ADMIN_ONLY = new Set(Object.keys(writers).filter((k) => k !== 'orders'));
 
 async function bumpVersion(client) {
   const { rows } = await client.query('UPDATE stores SET version = version + 1 WHERE id = $1 RETURNING version', [STORE_ID]);
@@ -445,21 +447,21 @@ app.get('/api/state', requireAuth, async (req, res, next) => {
 app.post('/api/sync', requireAuth, async (req, res, next) => {
   try {
     const { upserts = {}, deletes = {}, platforms, settings } = req.body || {};
-    const isAdmin = req.user.role === 'admin';
+    const canManage = isManager(req.user.role);
     const touched = [...Object.keys(upserts), ...Object.keys(deletes)];
 
     for (const key of touched) {
       if (!writers[key]) return res.status(400).json({ error: `Coleção desconhecida: ${key}` });
-      const allowed = WRITE_PERMISSIONS[key] || ['admin'];
+      const allowed = WRITE_PERMISSIONS[key] || MANAGER_WRITE;
       if (!allowed.includes(req.user.role)) {
         return res.status(403).json({ error: `Seu perfil não pode alterar ${key}` });
       }
-      if (deletes[key]?.length && !isAdmin) {
-        return res.status(403).json({ error: 'Apenas o administrador pode excluir registros' });
+      if (deletes[key]?.length && !canManage) {
+        return res.status(403).json({ error: 'Apenas o administrador ou gestor pode excluir registros' });
       }
     }
-    if ((platforms || settings) && !isAdmin) {
-      return res.status(403).json({ error: 'Apenas o administrador altera configurações' });
+    if ((platforms || settings) && !canManage) {
+      return res.status(403).json({ error: 'Apenas o administrador ou gestor altera configurações' });
     }
 
     const version = await tx(async (client) => {
@@ -611,7 +613,7 @@ async function importState(client, db, user) {
   return counts;
 }
 
-app.post('/api/restore', requireAuth, requireAdmin, async (req, res, next) => {
+app.post('/api/restore', requireAuth, requireManager, async (req, res, next) => {
   try {
     const db = req.body?.db;
     if (!db || typeof db !== 'object') return res.status(400).json({ error: 'Backup inválido' });
@@ -624,7 +626,7 @@ app.post('/api/restore', requireAuth, requireAdmin, async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
-app.post('/api/migrate/local', requireAuth, requireAdmin, async (req, res, next) => {
+app.post('/api/migrate/local', requireAuth, requireManager, async (req, res, next) => {
   try {
     const db = req.body?.db;
     if (!db || typeof db !== 'object') return res.status(400).json({ error: 'Dados inválidos' });
@@ -643,7 +645,7 @@ app.post('/api/migrate/local', requireAuth, requireAdmin, async (req, res, next)
 /* Usuários (somente administrador)                                    */
 /* ------------------------------------------------------------------ */
 
-app.get('/api/users', requireAuth, requireAdmin, async (req, res, next) => {
+app.get('/api/users', requireAuth, requireManager, async (req, res, next) => {
   try {
     const { rows } = await q(
       'SELECT id, name, email, role, active, created_at FROM users WHERE store_id = $1 ORDER BY name',
@@ -653,12 +655,12 @@ app.get('/api/users', requireAuth, requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-app.post('/api/users', requireAuth, requireAdmin, async (req, res, next) => {
+app.post('/api/users', requireAuth, requireManager, async (req, res, next) => {
   try {
     const { name, email, password, role } = req.body || {};
     if (!name || !email || !password) return res.status(400).json({ error: 'Preencha nome, e-mail e senha' });
     if (String(password).length < 8) return res.status(400).json({ error: 'A senha precisa ter pelo menos 8 caracteres' });
-    if (!['admin', 'staff'].includes(role)) return res.status(400).json({ error: 'Perfil inválido' });
+    if (!['admin', 'gestor', 'staff'].includes(role)) return res.status(400).json({ error: 'Perfil inválido' });
     const exists = await q('SELECT 1 FROM users WHERE lower(email) = lower($1)', [email]);
     if (exists.rowCount) return res.status(409).json({ error: 'Já existe um usuário com este e-mail' });
     const user = await createUser({ name, email, password, role });
@@ -668,13 +670,14 @@ app.post('/api/users', requireAuth, requireAdmin, async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
-app.patch('/api/users/:id', requireAuth, requireAdmin, async (req, res, next) => {
+app.patch('/api/users/:id', requireAuth, requireManager, async (req, res, next) => {
   try {
     const { name, role, active } = req.body || {};
     const { rows } = await q('SELECT * FROM users WHERE id = $1', [req.params.id]);
     if (!rows[0]) return res.status(404).json({ error: 'Usuário não encontrado' });
-    if (rows[0].id === req.user.id && (role && role !== 'admin' || active === false)) {
-      return res.status(400).json({ error: 'Você não pode remover seu próprio acesso de administrador' });
+    if (role && !['admin', 'gestor', 'staff'].includes(role)) return res.status(400).json({ error: 'Perfil inválido' });
+    if (rows[0].id === req.user.id && ((role && !isManager(role)) || active === false)) {
+      return res.status(400).json({ error: 'Você não pode remover seu próprio acesso administrativo' });
     }
     await q('UPDATE users SET name = COALESCE($1, name), role = COALESCE($2, role), active = COALESCE($3, active) WHERE id = $4',
       [name || null, role || null, active === undefined ? null : active, req.params.id]);
@@ -685,13 +688,13 @@ app.patch('/api/users/:id', requireAuth, requireAdmin, async (req, res, next) =>
   } catch (err) { return next(err); }
 });
 
-app.delete('/api/users/:id', requireAuth, requireAdmin, async (req, res, next) => {
+app.delete('/api/users/:id', requireAuth, requireManager, async (req, res, next) => {
   try {
     if (req.params.id === req.user.id) return res.status(400).json({ error: 'Você não pode excluir seu próprio usuário' });
-    const { rows } = await q("SELECT count(*)::int AS n FROM users WHERE role = 'admin' AND active AND id <> $1", [req.params.id]);
+    const { rows } = await q("SELECT count(*)::int AS n FROM users WHERE role IN ('admin','gestor') AND active AND id <> $1", [req.params.id]);
     const target = await q('SELECT role FROM users WHERE id = $1', [req.params.id]);
-    if (target.rows[0]?.role === 'admin' && rows[0].n === 0) {
-      return res.status(400).json({ error: 'É necessário manter ao menos um administrador ativo' });
+    if (isManager(target.rows[0]?.role) && rows[0].n === 0) {
+      return res.status(400).json({ error: 'É necessário manter ao menos um administrador ou gestor ativo' });
     }
     await q('DELETE FROM users WHERE id = $1', [req.params.id]);
     await q('INSERT INTO audit_log (id, store_id, user_id, user_name, entity, entity_id, action) VALUES ($1,$2,$3,$4,$5,$6,$7)',
@@ -700,7 +703,7 @@ app.delete('/api/users/:id', requireAuth, requireAdmin, async (req, res, next) =
   } catch (err) { return next(err); }
 });
 
-app.post('/api/users/:id/reset-token', requireAuth, requireAdmin, async (req, res, next) => {
+app.post('/api/users/:id/reset-token', requireAuth, requireManager, async (req, res, next) => {
   try {
     const { rows } = await q('SELECT id FROM users WHERE id = $1', [req.params.id]);
     if (!rows[0]) return res.status(404).json({ error: 'Usuário não encontrado' });

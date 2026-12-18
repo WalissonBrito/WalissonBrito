@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   email TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'staff' CHECK (role IN ('admin','staff')),
+  role TEXT NOT NULL DEFAULT 'staff' CHECK (role IN ('admin','gestor','staff')),
   active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -244,6 +244,9 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 export async function initSchema() {
   await q(SCHEMA);
+  // Bancos criados antes do perfil gestor: atualiza a restrição de perfis.
+  await q('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check');
+  await q("ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin','gestor','staff'))");
   await q(
     `INSERT INTO stores (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
     [STORE_ID],

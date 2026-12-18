@@ -10,6 +10,11 @@ let submitHandler = null;
 let usersCache = [];
 let usersLoaded = false;
 
+/** Administrador e gestor têm acesso administrativo completo. */
+const MANAGER_ROLES = ['admin', 'gestor'];
+const isManager = (role) => MANAGER_ROLES.includes(role);
+const ROLE_LABEL = { admin: 'Administrador', gestor: 'Gestor', staff: 'Atendente' };
+
 const TYPE_LABEL = { purchase: 'Compra', loss: 'Perda', adjust: 'Ajuste', production: 'Produção', sale: 'Venda', production_in: 'Entrada de produção' };
 const ENTITY_LABEL = {
   orders: 'Pedidos', products: 'Produtos', ingredients: 'Ingredientes', recipes: 'Receitas',
@@ -75,7 +80,7 @@ function renderStock() {
 
   return `<div class="toolbar"><div><h2>Estoque e produção</h2><p>Compras, perdas e saldo dos ingredientes e produtos acabados.</p></div>
     <div class="quick-actions">
-      ${ctx.role === 'admin' ? `<button class="btn" data-x-toggle-stock="1">${enabled ? 'Desativar controle' : 'Ativar controle'}</button>` : ''}
+      ${isManager(ctx.role) ? `<button class="btn" data-x-toggle-stock="1">${enabled ? 'Desativar controle' : 'Ativar controle'}</button>` : ''}
       <button class="btn primary" data-x-open="stock" ${enabled ? '' : 'disabled'}>＋ Movimentar estoque</button>
     </div></div>
     ${enabled ? '' : '<div class="notice">O controle de estoque está desativado. Nenhuma baixa automática é feita nas vendas e na produção.</div>'}
@@ -168,16 +173,16 @@ function productionForm() {
 /* ------------------------------------------------------------------ */
 
 function renderUsers() {
-  if (ctx.role !== 'admin') return ctx.empty('Acesso restrito', 'Apenas administradores gerenciam usuários.');
+  if (!isManager(ctx.role)) return ctx.empty('Acesso restrito', 'Apenas administradores e gestores gerenciam usuários.');
   if (!usersLoaded) {
     api.get('/api/users').then((list) => { usersCache = list; usersLoaded = true; ctx.render(); })
       .catch((err) => { usersCache = []; usersLoaded = true; ctx.render(); console.error(err); });
   }
-  return `<div class="toolbar"><div><h2>Usuários e permissões</h2><p>Administrador tem acesso completo; atendente registra vendas e consulta os cadastros.</p></div>
+  return `<div class="toolbar"><div><h2>Usuários e permissões</h2><p>Administrador e gestor têm acesso completo; atendente registra vendas e consulta os cadastros.</p></div>
     <button class="btn primary" data-x-open="user">＋ Novo usuário</button></div>
     <section class="panel"><div class="table-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Situação</th><th></th></tr></thead><tbody>
       ${usersCache.map((u) => `<tr><td><strong>${ctx.esc(u.name)}</strong></td><td>${ctx.esc(u.email)}</td>
-        <td><span class="pill ${u.role === 'admin' ? 'green' : 'yellow'}">${u.role === 'admin' ? 'Administrador' : 'Atendente'}</span></td>
+        <td><span class="pill ${isManager(u.role) ? 'green' : 'yellow'}">${ROLE_LABEL[u.role] || u.role}</span></td>
         <td>${u.active ? 'Ativo' : 'Desativado'}</td>
         <td class="right">
           <button class="btn small" data-x-edit="user" data-x-id="${u.id}">Editar</button>
@@ -193,7 +198,7 @@ function userForm(u = {}) {
       <div class="field span2"><label>Nome *</label><input name="name" required value="${ctx.esc(u.name || '')}"></div>
       <div class="field span2"><label>E-mail *</label><input name="email" type="email" required value="${ctx.esc(u.email || '')}" ${u.id ? 'readonly' : ''}></div>
       ${u.id ? '' : '<div class="field span2"><label>Senha inicial *</label><input name="password" type="password" required minlength="8" placeholder="Mínimo de 8 caracteres"></div>'}
-      ${ctx.selectField('role', 'Perfil', [{ value: 'admin', label: 'Administrador' }, { value: 'staff', label: 'Atendente' }], u.role || 'staff', { required: true })}
+      ${ctx.selectField('role', 'Perfil', [{ value: 'admin', label: 'Administrador' }, { value: 'gestor', label: 'Gestor' }, { value: 'staff', label: 'Atendente' }], u.role || 'staff', { required: true })}
     </div>`;
 }
 
@@ -202,7 +207,7 @@ function userForm(u = {}) {
 /* ------------------------------------------------------------------ */
 
 function renderAudit() {
-  if (ctx.role !== 'admin') return ctx.empty('Acesso restrito', 'Apenas administradores veem o histórico.');
+  if (!isManager(ctx.role)) return ctx.empty('Acesso restrito', 'Apenas administradores e gestores veem o histórico.');
   const list = ctx.db.auditLog || [];
   return `<div class="toolbar"><div><h2>Histórico de alterações</h2><p>Últimos registros de criação, edição e exclusão feitos no sistema.</p></div></div>
     <section class="panel"><div class="table-wrap">${list.length ? `<table><thead><tr><th>Quando</th><th>Usuário</th><th>Registro</th><th>Ação</th></tr></thead><tbody>
@@ -391,7 +396,7 @@ export const EXTRA_VIEWS = {
 
 export function initExtras(context) {
   ctx = context;
-  if (context.role !== 'admin') {
+  if (!isManager(context.role)) {
     document.querySelectorAll('[data-view="users"],[data-view="audit"]').forEach((b) => b.remove());
   }
   const content = document.querySelector('#content');

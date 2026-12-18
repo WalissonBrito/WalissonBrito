@@ -4,6 +4,10 @@ import { q, STORE_ID } from './db.js';
 const SESSION_COOKIE = 'ds_session';
 const SESSION_DAYS = 30;
 
+/** Perfis com acesso administrativo completo: administrador e gestor. */
+export const MANAGER_ROLES = ['admin', 'gestor'];
+export const isManager = (role) => MANAGER_ROLES.includes(role);
+
 export function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
   const hash = scryptSync(String(password), salt, 64).toString('hex');
@@ -75,9 +79,9 @@ export async function requireAuth(req, res, next) {
   }
 }
 
-export function requireAdmin(req, res, next) {
-  if (!req.user || req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Ação permitida apenas ao administrador' });
+export function requireManager(req, res, next) {
+  if (!req.user || !isManager(req.user.role)) {
+    return res.status(403).json({ error: 'Ação permitida apenas ao administrador ou gestor' });
   }
   return next();
 }
